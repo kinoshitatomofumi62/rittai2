@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>立体多面体ビューアー｜正四面体・正八面体・合体立体</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%; overflow: hidden;
+      background: #F4F5F7; color: #0F172A;
+      font-family: "Outfit", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", system-ui, sans-serif;
+      touch-action: none; user-select: none; -webkit-user-select: none;
+    }
+    #stage { position: fixed; inset: 0; width: 100%; height: 100%; }
+    .hud-top {
+      position: fixed; top: 16px; left: 16px; z-index: 20;
+      display: flex; flex-direction: column; gap: 4px; pointer-events: none; max-width: 82vw;
+    }
+    .hud-title {
+      font-size: 16px; font-weight: 700; letter-spacing: -0.01em; color: #0F172A;
+    }
+    .hud-meta {
+      font-size: 12px; color: #475569; font-variant-numeric: tabular-nums;
+      display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    }
+    .hud-hint {
+      position: fixed; top: 16px; right: 16px; z-index: 20;
+      font-size: 12px; color: #475569; pointer-events: none;
+      background: rgba(255,255,255,0.88); border: 1px solid rgba(15,23,42,0.08);
+      padding: 6px 12px; border-radius: 8px;
+    }
+    .dock-wrap {
+      position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%);
+      z-index: 30; max-width: min(940px, 94vw); width: max-content;
+      display: flex; flex-direction: column; align-items: center;
+      transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    .dock-wrap.collapsed { transform: translate(-50%, calc(100% - 34px)); }
+    .dock-toggle {
+      background: rgba(255,255,255,0.95); border: 1px solid rgba(15,23,42,0.1);
+      border-bottom: none; border-radius: 8px 8px 0 0;
+      padding: 6px 14px; font-size: 12px; font-weight: 600; color: #334155;
+      cursor: pointer; font-family: inherit;
+    }
+    .dock {
+      background: rgba(255,255,255,0.96); border: 1px solid rgba(15,23,42,0.1);
+      border-radius: 14px; padding: 12px 14px;
+      box-shadow: 0 12px 32px rgba(15,23,42,0.1);
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px 14px;
+    }
+    .seg {
+      display: inline-flex; background: #EEF1F5; border-radius: 8px; padding: 3px; gap: 2px;
+      max-width: 100%; overflow-x: auto;
+    }
+    .seg button {
+      border: none; background: transparent; color: #475569;
+      padding: 6px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+      cursor: pointer; white-space: nowrap; font-family: inherit;
+      transition: background 0.15s, color 0.15s;
+    }
+    .seg button.active {
+      background: #FFFFFF; color: #0F172A; box-shadow: 0 1px 3px rgba(15,23,42,0.1);
+    }
+    .ctrl-group {
+      display: flex; align-items: center; gap: 8px; font-size: 12px; color: #334155; font-weight: 600;
+    }
+    .ctrl-group input[type="range"] { width: 92px; accent-color: #0284C7; cursor: pointer; }
+    .action-btn {
+      border: 1px solid rgba(15,23,42,0.12); background: #FFFFFF; color: #0F172A;
+      padding: 6px 12px; border-radius: 8px; font-size: 12px; font-weight: 600;
+      cursor: pointer; white-space: nowrap; font-family: inherit;
+    }
+    .action-btn.on { background: #0284C7; border-color: #0284C7; color: #FFFFFF; }
+    @media (max-width: 640px) {
+      .hud-hint { display: none; }
+      .dock { padding: 10px; gap: 8px; }
+    }
+  </style>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.174.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.174.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="stage"></div>
+
+  <div class="hud-top">
+    <div class="hud-title" id="solidTitle">正四面体＋正八面体</div>
+    <div class="hud-meta" id="solidMeta">7面（ひし形3・三角形4） · 辺 12 · 頂点 7 · 二面角 70.53° + 109.47° = 180°</div>
+  </div>
+
+  <div class="hud-hint">ドラッグで回転 · ホイール/ピンチで拡大縮小</div>
+
+  <div class="dock-wrap" id="dockWrap">
+    <button class="dock-toggle" id="dockToggle" type="button">▾ コントロールを隠す</button>
+    <div class="dock">
+      <div class="seg" id="modeSeg">
+        <button type="button" data-mode="octaTetra" class="active">四面体＋八面体</button>
+        <button type="button" data-mode="bipyramid">正四面体×2</button>
+        <button type="button" data-mode="octahedron">正八面体</button>
+        <button type="button" data-mode="tetrahedron">正四面体</button>
+        <button type="button" data-mode="all">すべて並べる</button>
+      </div>
+
+      <div class="seg" id="finishSeg">
+        <button type="button" data-finish="crystal" class="active">ガラス</button>
+        <button type="button" data-finish="ceramic">陶器</button>
+        <button type="button" data-finish="wire">ワイヤー</button>
+      </div>
+
+      <label class="ctrl-group" title="接合した立体を離して確認">
+        <span>接合 ⇄ 分離</span>
+        <input type="range" id="splitSlider" min="0" max="1" step="0.01" value="0" />
+      </label>
+
+      <button class="action-btn" id="autoBtn" type="button">自動回転</button>
+      <button class="action-btn" id="resetBtn" type="button">向きを戻す</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+    const EDGE_LEN = 1.6;
+    const SPECS = {
+      octaTetra: { name: '正四面体＋正八面体', meta: '7面（ひし形3・三角形4） · 辺 12 · 頂点 7 · 二面角 70.53° + 109.47° = 180°' },
+      bipyramid: { name: '双三角錐（正四面体×2）', meta: '外面 6 · 辺 9 · 頂点 5 · 正四面体2個が面で接合' },
+      octahedron: { name: '正八面体', meta: '面 8 · 辺 12 · 頂点 6 · 二面角 109.47°' },
+      tetrahedron: { name: '正四面体', meta: '面 4 · 辺 6 · 頂点 4 · 二面角 70.53°' },
+    };
+
+    const CANONICAL = {
+      octahedron: [0.34, 0.58, 0.08],
+      tetrahedron: [0.28, -0.42, 0.06],
+      bipyramid: [0.26, 0.52, 0.04],
+      octaTetra: [0.22, -0.62, 0.12],
+    };
+
+    function extractEdges(faces) {
+      const seen = new Set();
+      const edges = [];
+      for (const [a, b, c] of faces) {
+        for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+          const lo = Math.min(i, j), hi = Math.max(i, j);
+          const k = lo + ':' + hi;
+          if (!seen.has(k)) { seen.add(k); edges.push([lo, hi]); }
+        }
+      }
+      return edges;
+    }
+
+    function orientOutward(verts, rawFaces) {
+      const cen = new THREE.Vector3();
+      verts.forEach(([x, y, z]) => { cen.x += x; cen.y += y; cen.z += z; });
+      cen.divideScalar(verts.length);
+      const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+      const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3(), fc = new THREE.Vector3();
+      return rawFaces.map(([a, b, c]) => {
+        v0.set(...verts[a]); v1.set(...verts[b]); v2.set(...verts[c]);
+        e1.subVectors(v1, v0); e2.subVectors(v2, v0); n.crossVectors(e1, e2);
+        fc.copy(v0).add(v1).add(v2).divideScalar(3).sub(cen);
+        return n.dot(fc) >= 0 ? [a, b, c] : [a, c, b];
+      });
+    }
+
+    function getOctahedron() {
+      const d = EDGE_LEN / Math.SQRT2;
+      const vertices = [[0,d,0],[d,0,0],[0,0,d],[-d,0,0],[0,0,-d],[0,-d,0]];
+      const faces = orientOutward(vertices, [[0,2,1],[0,1,4],[0,4,3],[0,3,2],[5,1,2],[5,4,1],[5,3,4],[5,2,3]]);
+      return { vertices, faces, edges: extractEdges(faces) };
+    }
+
+    function getTetrahedron() {
+      const r = EDGE_LEN / Math.sqrt(3), h = EDGE_LEN * Math.sqrt(2/3);
+      const by = -h/4, ay = 3*h/4;
+      const vertices = [[0,ay,0],[r,by,0],[-r*0.5,by,r*Math.sqrt(3)/2],[-r*0.5,by,-r*Math.sqrt(3)/2]];
+      const faces = orientOutward(vertices, [[0,2,1],[0,1,3],[0,3,2],[1,2,3]]);
+      return { vertices, faces, edges: extractEdges(faces) };
+    }
+
+    function getHalfTetra(dir) {
+      const r = EDGE_LEN / Math.sqrt(3), h = EDGE_LEN * Math.sqrt(2/3);
+      const vertices = [[0,dir*h,0],[r,0,0],[-r*0.5,0,r*Math.sqrt(3)/2],[-r*0.5,0,-r*Math.sqrt(3)/2]];
+      const faces = orientOutward(vertices, [[0,2,1],[0,1,3],[0,3,2],[1,2,3]]);
+      return { vertices, faces, edges: extractEdges(faces) };
+    }
+
+    function getAttachedTetra() {
+      const d = EDGE_LEN / Math.SQRT2;
+      const vertices = [[d,d,d],[d,0,0],[0,d,0],[0,0,d]];
+      const faces = orientOutward(vertices, [[0,1,2],[0,2,3],[0,3,1],[1,3,2]]);
+      return { vertices, faces, edges: extractEdges(faces) };
+    }
+
+    function createFacetedGeo(data) {
+      const { vertices, faces } = data;
+      const pos = new Float32Array(faces.length * 9);
+      const norm = new Float32Array(faces.length * 9);
+      const v0 = new THREE.Vector3(), v1 = new THREE.Vector3(), v2 = new THREE.Vector3();
+      const e1 = new THREE.Vector3(), e2 = new THREE.Vector3(), n = new THREE.Vector3();
+      faces.forEach(([a, b, c], idx) => {
+        v0.set(...vertices[a]); v1.set(...vertices[b]); v2.set(...vertices[c]);
+        e1.subVectors(v1, v0); e2.subVectors(v2, v0); n.crossVectors(e1, e2).normalize();
+        const o = idx * 9;
+        pos[o]=v0.x; pos[o+1]=v0.y; pos[o+2]=v0.z;
+        pos[o+3]=v1.x; pos[o+4]=v1.y; pos[o+5]=v1.z;
+        pos[o+6]=v2.x; pos[o+7]=v2.y; pos[o+8]=v2.z;
+        for (let k=0; k<3; k++) { norm[o+k*3]=n.x; norm[o+k*3+1]=n.y; norm[o+k*3+2]=n.z; }
+      });
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('normal', new THREE.BufferAttribute(norm, 3));
+      return g;
+    }
+
+    const PALETTES = {
+      octahedron: ['#0EA5E9', '#38BDF8'],
+      tetrahedron: ['#F59E0B', '#FBBF24'],
+      bipyramid: ['#10B981', '#14B8A6'],
+      octaTetra: ['#0EA5E9', '#F59E0B'],
+    };
+
+    function makeMats(id, finish) {
+      const [c1, c2] = PALETTES[id];
+      if (finish === 'crystal') {
+        return {
+          f1: new THREE.MeshPhysicalMaterial({ color: c1, roughness: 0.12, metalness: 0.04, clearcoat: 1, transmission: 0.7, transparent: true, opacity: 0.92, ior: 1.52, thickness: 1.1, flatShading: true }),
+          f2: new THREE.MeshPhysicalMaterial({ color: c2, roughness: 0.12, metalness: 0.04, clearcoat: 1, transmission: 0.7, transparent: true, opacity: 0.92, ior: 1.52, thickness: 1.1, flatShading: true }),
+          edge: new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.88, roughness: 0.24 }),
+          vert: new THREE.MeshStandardMaterial({ color: 0xcbd5e1, metalness: 0.94, roughness: 0.14 }),
+        };
+      }
+      if (finish === 'ceramic') {
+        return {
+          f1: new THREE.MeshPhysicalMaterial({ color: c1, roughness: 0.44, metalness: 0.04, clearcoat: 0.25, flatShading: true }),
+          f2: new THREE.MeshPhysicalMaterial({ color: c2, roughness: 0.44, metalness: 0.04, clearcoat: 0.25, flatShading: true }),
+          edge: new THREE.MeshStandardMaterial({ color: 0x1e293b, metalness: 0.85, roughness: 0.22 }),
+          vert: new THREE.MeshStandardMaterial({ color: 0xf1f5f9, metalness: 0.92, roughness: 0.15 }),
+        };
+      }
+      return {
+        f1: new THREE.MeshPhysicalMaterial({ color: c1, roughness: 0.3, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, flatShading: true }),
+        f2: new THREE.MeshPhysicalMaterial({ color: c2, roughness: 0.3, transparent: true, opacity: 0.16, depthWrite: false, side: THREE.DoubleSide, flatShading: true }),
+        edge: new THREE.MeshStandardMaterial({ color: c1, metalness: 0.72, roughness: 0.24 }),
+        vert: new THREE.MeshStandardMaterial({ color: 0x0f172a, metalness: 0.88, roughness: 0.18 }),
+      };
+    }
+
+    function buildPart(data, fMat, eMat, vMat) {
+      const grp = new THREE.Group();
+      const faceMesh = new THREE.Mesh(createFacetedGeo(data), fMat);
+      faceMesh.castShadow = true; faceMesh.receiveShadow = true;
+      grp.add(faceMesh);
+
+      const up = new THREE.Vector3(0, 1, 0), pA = new THREE.Vector3(), pB = new THREE.Vector3();
+      const mid = new THREE.Vector3(), dir = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3(), m4 = new THREE.Matrix4();
+      const strutGeo = new THREE.CylinderGeometry(0.024, 0.024, 1, 12);
+      const edgeMesh = new THREE.InstancedMesh(strutGeo, eMat, data.edges.length);
+      data.edges.forEach(([a, b], idx) => {
+        pA.set(...data.vertices[a]); pB.set(...data.vertices[b]);
+        mid.addVectors(pA, pB).multiplyScalar(0.5);
+        dir.subVectors(pB, pA); const len = dir.length(); dir.normalize();
+        q.setFromUnitVectors(up, dir); s.set(1, len, 1); m4.compose(mid, q, s);
+        edgeMesh.setMatrixAt(idx, m4);
+      });
+      edgeMesh.instanceMatrix.needsUpdate = true; edgeMesh.computeBoundingSphere();
+      grp.add(edgeMesh);
+
+      const vertGeo = new THREE.SphereGeometry(0.052, 16, 12);
+      const vertMesh = new THREE.InstancedMesh(vertGeo, vMat, data.vertices.length);
+      q.identity(); s.set(1, 1, 1);
+      data.vertices.forEach((v, idx) => { m4.compose(mid.set(...v), q, s); vertMesh.setMatrixAt(idx, m4); });
+      vertMesh.instanceMatrix.needsUpdate = true; vertMesh.computeBoundingSphere();
+      grp.add(vertMesh);
+
+      return { grp, faceMesh, edgeMesh, vertMesh };
+    }
+
+    const stage = document.getElementById('stage');
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0xf4f5f7);
+    scene.fog = new THREE.Fog(0xf4f5f7, 16, 38);
+
+    const camera = new THREE.PerspectiveCamera(36, window.innerWidth / window.innerHeight, 0.1, 100);
+    camera.position.set(0, 1.05, 6.1);
+    camera.lookAt(0, -0.05, 0);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.shadowMap.enabled = true;
+    stage.appendChild(renderer.domElement);
+
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+
+    scene.add(new THREE.HemisphereLight(0xeef6ff, 0xdbe0e8, 0.85));
+    const key = new THREE.DirectionalLight(0xfff7ed, 1.9);
+    key.position.set(5.5, 9, 6.5); key.castShadow = true;
+    scene.add(key);
+    const fill = new THREE.DirectionalLight(0xdbeafe, 0.65);
+    fill.position.set(-6, 3.5, 4); scene.add(fill);
+    const rim = new THREE.DirectionalLight(0xffffff, 0.85);
+    rim.position.set(-1.5, 5, -7); scene.add(rim);
+
+    const floor = new THREE.Mesh(
+      new THREE.PlaneGeometry(56, 56),
+      new THREE.MeshStandardMaterial({ color: 0xf1f3f6, roughness: 0.92 })
+    );
+    floor.rotation.x = -Math.PI / 2; floor.position.y = -1.75; floor.receiveShadow = true;
+    scene.add(floor);
+
+    const grid = new THREE.GridHelper(32, 32, 0xd8dee6, 0xe6eaf0);
+    grid.position.y = -1.735;
+    scene.add(grid);
+
+    const IDS = ['octahedron', 'tetrahedron', 'bipyramid', 'octaTetra'];
+    const OCTA_TETRA_DIR = new THREE.Vector3(1, 1, 1).normalize();
+    const solids = {};
+    const hitMeshes = [];
+    let currentFinish = 'crystal';
+
+    IDS.forEach((id) => {
+      const root = new THREE.Group();
+      const spinGroup = new THREE.Group();
+      root.add(spinGroup);
+      const mats = makeMats(id, currentFinish);
+      const hit = new THREE.Mesh(new THREE.SphereGeometry(1.48, 12, 10), new THREE.MeshBasicMaterial({ visible: false }));
+      hit.userData.id = id;
+      root.add(hit);
+      hitMeshes.push(hit);
+
+      let parts = [];
+      let upperHalf = null, lowerHalf = null;
+      if (id === 'octahedron') {
+        const p = buildPart(getOctahedron(), mats.f1, mats.edge, mats.vert);
+        spinGroup.add(p.grp); parts.push({ ...p, useSecond: false });
+      } else if (id === 'tetrahedron') {
+        const p = buildPart(getTetrahedron(), mats.f1, mats.edge, mats.vert);
+        spinGroup.add(p.grp); parts.push({ ...p, useSecond: false });
+      } else if (id === 'bipyramid') {
+        const p1 = buildPart(getHalfTetra(1), mats.f1, mats.edge, mats.vert);
+        const p2 = buildPart(getHalfTetra(-1), mats.f2, mats.edge, mats.vert);
+        upperHalf = p1.grp; lowerHalf = p2.grp;
+        spinGroup.add(upperHalf, lowerHalf);
+        parts.push({ ...p1, useSecond: false }, { ...p2, useSecond: true });
+      } else {
+        const d = EDGE_LEN / Math.SQRT2;
+        const holder = new THREE.Group();
+        holder.position.set(-d * 0.22, -d * 0.22, -d * 0.22);
+        spinGroup.add(holder);
+        const pOct = buildPart(getOctahedron(), mats.f1, mats.edge, mats.vert);
+        const pTet = buildPart(getAttachedTetra(), mats.f2, mats.edge, mats.vert);
+        lowerHalf = pOct.grp; upperHalf = pTet.grp;
+        holder.add(lowerHalf, upperHalf);
+        parts.push({ ...pOct, useSecond: false }, { ...pTet, useSecond: true });
+      }
+
+      spinGroup.quaternion.setFromEuler(new THREE.Euler(...CANONICAL[id]));
+      scene.add(root);
+      solids[id] = { root, spinGroup, parts, upperHalf, lowerHalf, vx: 0, vy: 0, curScale: id === 'octaTetra' ? 1.18 : 0.001, curPos: new THREE.Vector3() };
+    });
+
+    let viewMode = 'octaTetra', autoSpin = false, splitAmount = 0, curSplit = 0, targetZoom = 1, curZoom = 1, resetting = false;
+    const pointers = new Map();
+    let dragTarget = null, lastX = 0, lastY = 0, lastMove = 0, lastPinch = 0;
+
+    const raycaster = new THREE.Raycaster(), ndc = new THREE.Vector2();
+    const camR = new THREE.Vector3(), camU = new THREE.Vector3(), camF = new THREE.Vector3();
+    const dqY = new THREE.Quaternion(), dqP = new THREE.Quaternion(), tQuat = new THREE.Quaternion();
+
+    function updateHeader(id) {
+      const title = document.getElementById('solidTitle');
+      const meta = document.getElementById('solidMeta');
+      if (id && SPECS[id]) {
+        title.textContent = SPECS[id].name;
+        meta.textContent = SPECS[id].meta;
+      } else {
+        title.textContent = '立体多面体ビューアー';
+        meta.textContent = 'ドラッグで自由に手回し回転 · 弾くと慣性でクルクル回ります';
+      }
+    }
+
+    function pick(x, y) {
+      ndc.x = (x / window.innerWidth) * 2 - 1;
+      ndc.y = -(y / window.innerHeight) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+      const hits = raycaster.intersectObjects(hitMeshes.filter(m => m.parent.visible), false);
+      return hits.length ? hits[0].object.userData.id : null;
+    }
+
+    const canvas = renderer.domElement;
+    canvas.addEventListener('pointerdown', (e) => {
+      canvas.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      resetting = false;
+      if (pointers.size === 1) {
+        lastX = e.clientX; lastY = e.clientY; lastMove = performance.now();
+        if (viewMode === 'all') {
+          const hit = pick(e.clientX, e.clientY);
+          dragTarget = hit || 'all';
+          if (hit) updateHeader(hit);
+        } else {
+          dragTarget = viewMode;
+        }
+        (dragTarget === 'all' ? IDS : [dragTarget]).forEach(id => { solids[id].vx = 0; solids[id].vy = 0; });
+      } else if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        lastPinch = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        dragTarget = null;
+      }
+    });
+
+    canvas.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const pts = [...pointers.values()];
+        const d = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        if (lastPinch > 0) targetZoom = THREE.MathUtils.clamp(targetZoom * (d / lastPinch), 0.65, 1.85);
+        lastPinch = d;
+        return;
+      }
+      if (pointers.size === 1 && dragTarget) {
+        const now = performance.now();
+        const dtMs = Math.max(4, now - lastMove);
+        const dx = e.clientX - lastX, dy = e.clientY - lastY;
+        lastX = e.clientX; lastY = e.clientY; lastMove = now;
+        const sens = viewMode === 'all' ? 0.0078 : 0.0086;
+        camera.matrixWorld.extractBasis(camR, camU, camF);
+        dqY.setFromAxisAngle(camU, dx * sens);
+        dqP.setFromAxisAngle(camR, dy * sens);
+        const vy = (dx * sens) / (dtMs / 1000), vx = (dy * sens) / (dtMs / 1000);
+        (dragTarget === 'all' ? IDS : [dragTarget]).forEach(id => {
+          const s = solids[id];
+          s.spinGroup.quaternion.premultiply(dqY).premultiply(dqP).normalize();
+          s.vx = THREE.MathUtils.clamp(s.vx * 0.45 + vx * 0.55, -14, 14);
+          s.vy = THREE.MathUtils.clamp(s.vy * 0.45 + vy * 0.55, -14, 14);
+        });
+      }
+    });
+
+    const endPtr = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) lastPinch = 0;
+      if (pointers.size === 0) {
+        if (performance.now() - lastMove > 75 && dragTarget) {
+          (dragTarget === 'all' ? IDS : [dragTarget]).forEach(id => { solids[id].vx *= 0.25; solids[id].vy *= 0.25; });
+        }
+        dragTarget = null;
+      }
+    };
+    canvas.addEventListener('pointerup', endPtr);
+    canvas.addEventListener('pointercancel', endPtr);
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      targetZoom = THREE.MathUtils.clamp(targetZoom * Math.exp(-e.deltaY * 0.0011), 0.65, 1.85);
+    }, { passive: false });
+
+    document.querySelectorAll('#modeSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#modeSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        viewMode = btn.dataset.mode;
+        updateHeader(viewMode === 'all' ? null : viewMode);
+      });
+    });
+
+    document.querySelectorAll('#finishSeg button').forEach(btn => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('#finishSeg button').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+        currentFinish = btn.dataset.finish;
+        IDS.forEach(id => {
+          const mats = makeMats(id, currentFinish);
+          solids[id].parts.forEach(p => {
+            p.faceMesh.material = p.useSecond ? mats.f2 : mats.f1;
+            p.edgeMesh.material = mats.edge;
+            p.vertMesh.material = mats.vert;
+          });
+        });
+      });
+    });
+
+    document.getElementById('splitSlider').addEventListener('input', (e) => {
+      splitAmount = parseFloat(e.target.value);
+    });
+    document.getElementById('autoBtn').addEventListener('click', (e) => {
+      autoSpin = !autoSpin;
+      e.currentTarget.classList.toggle('on', autoSpin);
+    });
+    document.getElementById('resetBtn').addEventListener('click', () => {
+      IDS.forEach(id => { solids[id].vx = 0; solids[id].vy = 0; });
+      targetZoom = 1; resetting = true;
+    });
+    document.getElementById('dockToggle').addEventListener('click', (e) => {
+      const wrap = document.getElementById('dockWrap');
+      const collapsed = wrap.classList.toggle('collapsed');
+      e.currentTarget.textContent = collapsed ? '▴ コントロールを表示' : '▾ コントロールを隠す';
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    function getLayout(aspect) {
+      if (viewMode !== 'all') {
+        return {
+          pos: {
+            octahedron: [viewMode==='octahedron'?0:-6.2, 0.12, 0],
+            tetrahedron: [viewMode==='tetrahedron'?0:-2.2, 0.12, viewMode==='tetrahedron'?0:-4.5],
+            bipyramid: [viewMode==='bipyramid'?0:2.2, 0.12, viewMode==='bipyramid'?0:-4.5],
+            octaTetra: [viewMode==='octaTetra'?0:6.2, 0.12, 0],
+          },
+          scale: {
+            octahedron: viewMode==='octahedron'?1.32:0.001,
+            tetrahedron: viewMode==='tetrahedron'?1.38:0.001,
+            bipyramid: viewMode==='bipyramid'?1.24:0.001,
+            octaTetra: viewMode==='octaTetra'?1.18:0.001,
+          },
+          camZ: aspect < 0.85 ? 7.6 : 6.1, camY: 1.05
+        };
+      }
+      if (aspect >= 1.3) {
+        const sp = Math.min(2.25, Math.max(1.75, aspect * 1.25));
+        return {
+          pos: { octahedron: [-sp*1.5, 0.08, 0], tetrahedron: [-sp*0.5, 0.08, 0], bipyramid: [sp*0.5, 0.08, 0], octaTetra: [sp*1.5, 0.08, 0] },
+          scale: { octahedron: 0.9, tetrahedron: 0.96, bipyramid: 0.88, octaTetra: 0.85 },
+          camZ: Math.max(8.8, 12.6 / Math.min(aspect, 1.75)), camY: 1.45
+        };
+      }
+      const gx = aspect >= 0.9 ? 1.65 : 1.18, gy = 0.95;
+      return {
+        pos: { octahedron: [-gx, gy, -0.2], tetrahedron: [gx, gy, -0.2], bipyramid: [-gx, -gy*0.88, 0.25], octaTetra: [gx, -gy*0.88, 0.25] },
+        scale: { octahedron: 0.78, tetrahedron: 0.82, bipyramid: 0.76, octaTetra: 0.74 },
+        camZ: aspect >= 0.9 ? 8.8 : 9.8, camY: 1.2
+      };
+    }
+
+    let lastTime = performance.now();
+    function animate() {
+      requestAnimationFrame(animate);
+      const now = performance.now();
+      const dt = Math.min((now - lastTime) / 1000, 0.05);
+      lastTime = now;
+
+      const layout = getLayout(window.innerWidth / window.innerHeight);
+      curZoom = THREE.MathUtils.damp(curZoom, targetZoom, 10, dt);
+      camera.position.z = THREE.MathUtils.damp(camera.position.z, layout.camZ / curZoom, 8, dt);
+      camera.position.y = THREE.MathUtils.damp(camera.position.y, layout.camY / Math.sqrt(curZoom), 8, dt);
+      camera.lookAt(0, -0.05, 0);
+
+      curSplit = THREE.MathUtils.damp(curSplit, splitAmount, 11, dt);
+      solids.bipyramid.upperHalf.position.y = curSplit * 0.44;
+      solids.bipyramid.lowerHalf.position.y = -curSplit * 0.44;
+
+      const dist = curSplit * 0.72;
+      solids.octaTetra.upperHalf.position.copy(OCTA_TETRA_DIR).multiplyScalar(dist * 0.65);
+      solids.octaTetra.lowerHalf.position.copy(OCTA_TETRA_DIR).multiplyScalar(-dist * 0.35);
+
+      const damp = Math.exp(-2.65 * dt);
+      camera.matrixWorld.extractBasis(camR, camU, camF);
+
+      IDS.forEach(id => {
+        const s = solids[id];
+        const tp = layout.pos[id];
+        s.curPos.x = THREE.MathUtils.damp(s.curPos.x, tp[0], 9, dt);
+        s.curPos.y = THREE.MathUtils.damp(s.curPos.y, tp[1], 9, dt);
+        s.curPos.z = THREE.MathUtils.damp(s.curPos.z, tp[2], 9, dt);
+        s.curScale = THREE.MathUtils.damp(s.curScale, layout.scale[id], 9, dt);
+        s.root.position.copy(s.curPos);
+        s.root.scale.setScalar(s.curScale);
+        s.root.visible = s.curScale > 0.02;
+
+        if (resetting) {
+          tQuat.setFromEuler(new THREE.Euler(...CANONICAL[id]));
+          s.spinGroup.quaternion.slerp(tQuat, 1 - Math.exp(-9 * dt));
+        } else if (dragTarget !== id && dragTarget !== 'all') {
+          if (s.vx * s.vx + s.vy * s.vy > 0.00015) {
+            dqY.setFromAxisAngle(camU, s.vy * dt);
+            dqP.setFromAxisAngle(camR, s.vx * dt);
+            s.spinGroup.quaternion.premultiply(dqY).premultiply(dqP).normalize();
+            s.vx *= damp; s.vy *= damp;
+          } else {
+            s.vx = 0; s.vy = 0;
+            if (autoSpin && s.root.visible) {
+              dqY.setFromAxisAngle(camU, 0.42 * dt);
+              s.spinGroup.quaternion.premultiply(dqY).normalize();
+            }
+          }
+        }
+      });
+
+      if (resetting && IDS.every(id => solids[id].spinGroup.quaternion.angleTo(tQuat.setFromEuler(new THREE.Euler(...CANONICAL[id]))) < 0.01)) {
+        resetting = false;
+      }
+
+      renderer.render(scene, camera);
+    }
+    animate();
+  </script>
+</body>
+</html>
